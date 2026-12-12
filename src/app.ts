@@ -107,6 +107,12 @@ export const start = async (args: string[]) => {
       process.exit(0);
     }
   });
+  // Run git in the foreground: blessed suspends itself, git inherits
+  // the terminal, and blessed resumes once git exits. This is what
+  // lets git ask for an SSH passphrase or HTTPS credentials on fetch
+  // and checkout instead of the keystrokes being swallowed by CIO.
+  const runGitInTerminal = (args: string[]) => screen.spawn("git", args);
+
   screen.key("C-r", async () => {
     branchTable.clearItems();
 
@@ -115,7 +121,7 @@ export const start = async (args: string[]) => {
     logger.log("Fetching");
 
     try {
-      await doFetchBranches();
+      await doFetchBranches(runGitInTerminal);
 
       branchTable.clearItems();
 
@@ -191,7 +197,7 @@ export const start = async (args: string[]) => {
     screen.render();
 
     try {
-      await doCheckoutBranch(gitBranch, gitRemote);
+      await doCheckoutBranch(gitBranch, gitRemote, runGitInTerminal);
 
       loadDialogue.stop();
 
