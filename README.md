@@ -140,6 +140,8 @@ cio
 
 ## Features
 
+Fetch (<kbd>Ctrl</kbd>+<kbd>r</kbd>) and checkout (<kbd>enter</kbd>) run in the foreground with the terminal handed over to git, so SSH passphrase and HTTPS credential prompts can be entered before control returns to Check It Out.
+
 See a git log for the highlighted ref by pressing <kbd>SPACE</kbd>
 
 ![Quick Git Log!](docs/assets/images/checkit-log.gif)

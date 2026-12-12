@@ -8,13 +8,24 @@ import * as config from "./config.js";
 let gitResponse: ChildProcess;
 
 /**
+ * Run a git command with the terminal attached to its stdin, stdout and
+ * stderr. Used for git commands that may prompt for credentials (for
+ * example an SSH key passphrase or HTTPS username/password during a
+ * fetch): the caller suspends the UI and hands the terminal over to git,
+ * so the user can answer those prompts. Commands run this way write
+ * directly to the terminal instead of being captured, so execGit()
+ * resolves with an empty string for them.
+ */
+export type GitCommandRunner = (args: string[]) => ChildProcess;
+
+/**
  * Kill the most recently created child process
  * Used to force exit from loading box
  *
  * @returns {void}
  */
 export const closeGitResponse = () => {
-  gitResponse.kill();
+  gitResponse?.kill();
 };
 
 /**
@@ -50,9 +61,16 @@ export const getRefData = async (): Promise<Remote[]> => {
  *
  * @param {string} branch
  * @param {string} remote
+ * @param {GitCommandRunner} [runInTerminal] Runner that gives git the
+ * terminal, so checkout hooks or filters (for example Git LFS) can
+ * prompt for credentials if they need to.
  * @returns {Promise<string>}
  */
-export const doCheckoutBranch = (branch: string, remote: string) => {
+export const doCheckoutBranch = (
+  branch: string,
+  remote: string,
+  runInTerminal?: GitCommandRunner,
+) => {
   let branchPath = "";
 
   if (remote && remote !== "local" && remote !== "origin") {
@@ -63,7 +81,7 @@ export const doCheckoutBranch = (branch: string, remote: string) => {
 
   const args = ["checkout", branchPath];
 
-  return execGit(args);
+  return execGit(args, runInTerminal);
 };
 
 /**
@@ -81,15 +99,24 @@ export const getCurrentBranch = (): Promise<string> => {
  * Execute git command with passed arguments.
  * Example: ['fetch', '-pv']
  *
+ * Without a runner, stdout and stderr are captured and the captured
+ * stdout is returned. With a runner (see GitCommandRunner), git owns
+ * the terminal so it can prompt for credentials; its output goes
+ * straight to the terminal and an empty string is returned instead.
+ *
  * @param {string[]} args
+ * @param {GitCommandRunner} [runInTerminal]
  * @returns {Promise<string>}
  */
-const execGit = (args: string[]): Promise<string> => {
+const execGit = (
+  args: string[],
+  runInTerminal?: GitCommandRunner,
+): Promise<string> => {
   return new Promise((resolve, reject) => {
     let dataString = "";
     let errorString = "";
 
-    gitResponse = spawn("git", args);
+    gitResponse = runInTerminal ? runInTerminal(args) : spawn("git", args);
 
     gitResponse.stdout?.setEncoding("utf8");
     gitResponse.stderr?.setEncoding("utf8");
@@ -97,11 +124,21 @@ const execGit = (args: string[]): Promise<string> => {
     gitResponse.stdout?.on("data", (data) => (dataString += data));
     gitResponse.stderr?.on("data", (data) => (errorString += data));
 
+    gitResponse.on("error", (error) => {
+      reject(error.message);
+    });
+
     gitResponse.on("exit", (code, signal) => {
       if (code === 0) {
         resolve(dataString.toString());
       } else if (signal === "SIGTERM") {
         reject(signal);
+      } else if (runInTerminal) {
+        // git already reported the failure on the terminal it owned.
+        reject(
+          `git ${args.join(" ")} failed with exit code ${code}. ` +
+            "See the git output above for details.",
+        );
       } else if (errorString.toString().includes("unknown field name")) {
         reject(
           errorString.toString() +
@@ -119,12 +156,16 @@ const execGit = (args: string[]): Promise<string> => {
 /**
  * Call git fetch with a prune and quiet flag.
  *
+ * Fetching talks to the remote, so it may need credentials. Pass a
+ * runner to give git the terminal for those prompts.
+ *
+ * @param {GitCommandRunner} [runInTerminal]
  * @returns {Promise<string>}
  */
-export const doFetchBranches = () => {
+export const doFetchBranches = (runInTerminal?: GitCommandRunner) => {
   const args = ["fetch", "-pq"];
 
-  return execGit(args);
+  return execGit(args, runInTerminal);
 };
 
 /**
